@@ -17,7 +17,7 @@ outside the model, so a confused or manipulated model cannot do more than the sp
 <table>
   <tr>
     <td width="50%"><img src="docs/img/approvals.png" alt="Approvals inbox"><br><sub><b>Approvals.</b> Held actions with the reason, the exact arguments and who may decide.</sub></td>
-    <td width="50%"><img src="docs/img/run-detail.png" alt="Run timeline"><br><sub><b>Run timeline.</b> Every allow, block, approval and tool call from the audit trail.</sub></td>
+    <td width="50%"><img src="docs/img/run-detail.png" alt="Run trace"><br><sub><b>Run trace.</b> Request, tools, person and outcome at a glance, then every step from the audit trail, with replay.</sub></td>
   </tr>
   <tr>
     <td width="50%"><img src="docs/img/agents.png" alt="Agent contracts"><br><sub><b>Agents.</b> Each contract: owner, trigger, read and write tools, approval rules.</sub></td>
@@ -160,15 +160,16 @@ pytest                            # 86 tests, no credentials
 
 `opsagents console` serves the API and a web console from the same process; the HTTP API
 also serves n8n. The console is one HTML file with no build step, a light and a dark theme,
-and keyboard and screen-reader support.
+a command palette (`Ctrl/⌘ K` or `/`), and keyboard and screen-reader support. It works
+down to phone width. Fonts load from Google Fonts and fall back to system fonts offline.
 
 | Page | What it is for |
 |---|---|
-| **Overview** | What is waiting on a person, runs by agent and outcome (with a table view), spend, recent runs |
+| **Overview** | The decision queue, key numbers, activity over 48 hours and runs by agent (both with a table view), each agent's recent work, recent runs |
 | **Approvals** | Approve or decline held actions. Shows the reason, the exact arguments and the named approvers. Non-approvers and the requester are refused. |
-| **Runs** | Filter by status or agent. Open a run to see its request, the answer, cost against its cap, and a timeline built from the audit trail |
+| **Runs** | Filter by status or agent, or search. Open a run to see its steps at a glance, the request and answer as a conversation, cost against its budget, and a trace built from the audit trail that you can replay |
 | **Agents** | Every agent's contract: owner, trigger, read and write tools, approval rules, what a person keeps |
-| **New request** | Hand a request to any agent, as Slack, a form or the schedule would |
+| **New request** | Hand a request to any agent, as Slack, a form or the schedule would. `Ctrl/⌘ Enter` runs it |
 
 In demo mode the model's turns are scripted. The policy checks, approval pauses, sandbox systems
 and audit trail are the real runtime, so approving something in the console resumes the run
