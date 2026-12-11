@@ -1,0 +1,23 @@
+# Local stack: the agent service and n8n. Copy .env.example to .env first.
+services:
+  opsagents:
+    build: .
+    env_file: .env
+    volumes: [opsagents-data:/data]
+    ports: ["8080:8080"]
+
+  n8n:
+    image: n8nio/n8n:latest
+    env_file: .env
+    environment:
+      # Code nodes verify signatures with node's crypto module.
+      NODE_FUNCTION_ALLOW_BUILTIN: crypto
+      # Workflows read settings such as OPSAGENTS_API_URL from the environment.
+      N8N_BLOCK_ENV_ACCESS_IN_NODE: "false"
+      GENERIC_TIMEZONE: America/Edmonton
+    volumes: [n8n-data:/home/node/.n8n]
+    ports: ["5678:5678"]
+
+volumes:
+  opsagents-data:
+  n8n-data:

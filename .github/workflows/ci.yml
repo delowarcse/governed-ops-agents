@@ -1,0 +1,27 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.10", "3.12"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+      - run: pip install -e ".[dev]"
+      - run: ruff check src tests n8n
+      - run: ruff format --check src tests n8n
+      # Runbooks and n8n exports are generated; fail if someone edited one by hand.
+      - run: opsagents docs --check
+      # No API key in CI: tests use a scripted model, the sandbox company and a local
+      # HTTP server standing in for n8n. Code-node JavaScript is checked with node.
+      - run: pytest

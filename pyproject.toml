@@ -1,0 +1,52 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "opsagents"
+version = "0.1.0"
+description = "Governed agentic workflows for company operations: Claude agents with declared owners, permissions and human approval points, wired to Slack, Linear, Monday, HubSpot and Google Workspace through n8n and MCP."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "delowarcse" }]
+keywords = ["ai-agents", "claude", "n8n", "mcp", "automation", "human-in-the-loop", "ai-operations"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "License :: OSI Approved :: MIT License",
+  "Topic :: Office/Business",
+]
+dependencies = [
+  "anthropic>=2.17",
+  "pydantic>=2.6",
+  "pyyaml>=6.0",
+  "fastapi>=0.110",
+  "uvicorn>=0.29",
+]
+
+[project.optional-dependencies]
+mcp = ["mcp>=2.3"]
+dev = ["pytest>=8", "ruff>=0.6", "httpx>=0.27", "mcp>=2.3"]
+
+[project.scripts]
+opsagents = "opsagents.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/opsagents"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM"]
+
+[tool.ruff.lint.per-file-ignores]
+# The runbook template is Markdown; its table rows are long by nature.
+"src/opsagents/docs_gen.py" = ["E501"]
+# Embedded n8n JavaScript and GraphQL strings.
+"n8n/build_workflows.py" = ["E501"]

@@ -1,0 +1,72 @@
+{
+  "name": "ops-error-alerts",
+  "nodes": [
+    {
+      "id": "fb1ca32d-e540-550a-9c6f-e130ac50e32f",
+      "name": "Any workflow fails",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        240,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "12351b6f-716e-577b-af01-b5d08396fef9",
+      "name": "Alert #ai-ops-alerts",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        480,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://slack.com/api/chat.postMessage",
+        "options": {
+          "timeout": 300000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({channel: $env.SLACK_ALERTS_CHANNEL, text: `:rotating_light: ${$json.workflow.name} failed at \"${$json.execution.lastNodeExecuted}\": ${$json.execution.error.message}\\n${$json.execution.url}`}) }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "slackApi"
+      },
+      "credentials": {
+        "slackApi": {
+          "name": "Slack Bot"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Any workflow fails": {
+      "main": [
+        [
+          {
+            "node": "Alert #ai-ops-alerts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "errorWorkflow": "ops-error-alerts",
+    "timezone": "America/Edmonton"
+  },
+  "tags": [
+    {
+      "name": "ai-ops"
+    },
+    {
+      "name": "monitoring"
+    }
+  ],
+  "pinData": {},
+  "active": false
+}

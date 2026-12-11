@@ -1,0 +1,243 @@
+{
+  "name": "ops-intake-slack",
+  "nodes": [
+    {
+      "id": "22d83deb-c6e0-5d44-bb79-0a651a25a671",
+      "name": "Slack /ops command",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "ops-intake",
+        "responseMode": "responseNode",
+        "options": {
+          "rawBody": true
+        }
+      },
+      "webhookId": "28f58f5b-9900-5b1c-9e8e-e449b733dd3f"
+    },
+    {
+      "id": "4fefd942-551c-5151-89a9-0677b1516164",
+      "name": "Verify Slack signature",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Reject anything not signed by Slack, and replays older than 5 minutes.\nconst crypto = require('crypto');\nconst item = $input.first();\nconst h = item.json.headers;\nconst ts = h['x-slack-request-timestamp'];\nconst sig = h['x-slack-signature'] || '';\nif (!ts || Math.abs(Date.now() / 1000 - Number(ts)) > 300) {\n  throw new Error('Slack timestamp missing or stale');\n}\nconst raw = Buffer.from(item.binary.data.data, 'base64').toString('utf8');\nconst mine = 'v0=' + crypto.createHmac('sha256', $env.SLACK_SIGNING_SECRET)\n  .update(`v0:${ts}:${raw}`).digest('hex');\nif (mine.length !== sig.length || !crypto.timingSafeEqual(Buffer.from(mine), Buffer.from(sig))) {\n  throw new Error('Bad Slack signature');\n}\nreturn [{ json: item.json.body }];\n"
+      }
+    },
+    {
+      "id": "8ff26f74-3a0d-5103-8ac9-55b0a7addf64",
+      "name": "Ack within 3s",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        720,
+        0
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({response_type: \"ephemeral\", text: \"Got it, filing your request...\"}) }}",
+        "options": {}
+      },
+      "notes": "Slack needs an answer within 3 seconds; the run continues after this.",
+      "notesInFlow": true
+    },
+    {
+      "id": "0efd81fd-300a-5018-a4ce-3b3f79d8071b",
+      "name": "Start request-intake run",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        960,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.OPSAGENTS_API_URL }}/v1/runs",
+        "options": {
+          "timeout": 300000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({agent: \"request-intake\", text: $json.text, actor: $json.user_id, source: \"slack:/ops\"}) }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.OPSAGENTS_API_TOKEN }}"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "fa47d735-a6a3-52ca-b896-dd544b52cf10",
+      "name": "Waiting on a person?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1200,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "fa47d735-a6a3-52ca-b896-dd544b52cf10",
+              "leftValue": "={{ $json.status }}",
+              "rightValue": "awaiting_approval",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "676728ee-507d-59fe-a3ee-54395d0c7157",
+      "name": "Request approval in Slack",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1440,
+        -200
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.N8N_WEBHOOK_BASE }}/webhook/ops-post-approvals",
+        "options": {
+          "timeout": 300000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Opsagents-Internal",
+              "value": "={{ $env.OPSAGENTS_N8N_SECRET }}"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "ba1db1e6-daba-5706-b487-d1eebb636dd9",
+      "name": "Reply to requester",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1680,
+        200
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Verify Slack signature').item.json.response_url }}",
+        "options": {
+          "timeout": 300000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({response_type: \"ephemeral\", text: $json.output || (\"Could not complete: \" + $json.error)}) }}"
+      }
+    }
+  ],
+  "connections": {
+    "Slack /ops command": {
+      "main": [
+        [
+          {
+            "node": "Verify Slack signature",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify Slack signature": {
+      "main": [
+        [
+          {
+            "node": "Ack within 3s",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ack within 3s": {
+      "main": [
+        [
+          {
+            "node": "Start request-intake run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Start request-intake run": {
+      "main": [
+        [
+          {
+            "node": "Waiting on a person?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Waiting on a person?": {
+      "main": [
+        [
+          {
+            "node": "Request approval in Slack",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reply to requester",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "errorWorkflow": "ops-error-alerts",
+    "timezone": "America/Edmonton"
+  },
+  "tags": [
+    {
+      "name": "ai-ops"
+    },
+    {
+      "name": "operations"
+    }
+  ],
+  "pinData": {},
+  "active": false
+}

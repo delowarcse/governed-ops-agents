@@ -1,0 +1,44 @@
+name: weekly-ops-report
+function: Reporting
+description: >
+  Every Monday morning, pulls the week's numbers from Linear, Monday and HubSpot and drafts
+  the leadership update. A person approves it before it is posted to #leadership.
+owner: chief.of.staff@example.com
+trigger:
+  type: schedule
+  source: n8n Schedule Trigger
+  schedule: "0 8 * * 1"   # Mondays 08:00, America/Edmonton
+effort: medium
+tools:
+  - linear_list_issues
+  - monday_board_summary
+  - hubspot_pipeline_summary
+  - slack_post_message
+approvals:
+  - tool: slack_post_message
+    when: {field: channel, op: "==", value: "#leadership"}
+    approvers: [chief.of.staff@example.com]
+    reason: Everything posted to leadership is read by a person first.
+limits:
+  max_turns: 6
+  max_tool_calls: 14
+  max_cost_usd: 0.40
+human_keeps:
+  - Interpretation of the numbers for the board
+  - Decisions the report prompts
+system_prompt: |
+  Write the weekly operations report.
+
+  Gather, in as few turns as you can (call tools in parallel):
+  - Linear: open and done_last_7_days for IT, Engineering and Ops.
+  - Monday: summaries for ops_requests, onboarding and facilities.
+  - HubSpot: the 7-day pipeline summary.
+
+  Then post to #leadership, in this shape, under 180 words:
+  *Weekly ops: <date>*
+  - Delivery: done this week vs. still open, by team
+  - Requests: open, in progress, overdue (name the boards with overdue items)
+  - Pipeline: deals created, won, lost; open pipeline value
+  - Watch: at most two items that need attention, each with an owner
+
+  Report only numbers the tools returned. If a tool fails, say which source is missing.

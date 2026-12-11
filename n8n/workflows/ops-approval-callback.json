@@ -1,0 +1,234 @@
+{
+  "name": "ops-approval-callback",
+  "nodes": [
+    {
+      "id": "2422121d-0b91-5509-a165-c2cc24154016",
+      "name": "Slack button press",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "ops-approval",
+        "responseMode": "responseNode",
+        "options": {
+          "rawBody": true
+        }
+      },
+      "webhookId": "8ceabc46-a544-58fc-b2b3-0d19b75f3b9b"
+    },
+    {
+      "id": "e323c0d8-7610-5c84-941c-4f67c95d25b7",
+      "name": "Verify Slack signature",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Reject anything not signed by Slack, and replays older than 5 minutes.\nconst crypto = require('crypto');\nconst item = $input.first();\nconst h = item.json.headers;\nconst ts = h['x-slack-request-timestamp'];\nconst sig = h['x-slack-signature'] || '';\nif (!ts || Math.abs(Date.now() / 1000 - Number(ts)) > 300) {\n  throw new Error('Slack timestamp missing or stale');\n}\nconst raw = Buffer.from(item.binary.data.data, 'base64').toString('utf8');\nconst mine = 'v0=' + crypto.createHmac('sha256', $env.SLACK_SIGNING_SECRET)\n  .update(`v0:${ts}:${raw}`).digest('hex');\nif (mine.length !== sig.length || !crypto.timingSafeEqual(Buffer.from(mine), Buffer.from(sig))) {\n  throw new Error('Bad Slack signature');\n}\nreturn [{ json: item.json.body }];\n"
+      }
+    },
+    {
+      "id": "37d55fdb-9b0b-5347-80c9-c265ef4b44f4",
+      "name": "Read the decision",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Slack sends the button press as form field `payload`.\nconst p = JSON.parse($input.first().json.payload);\nconst action = p.actions[0];\nreturn [{ json: {\n  approval_id: action.value,\n  approve: action.action_id === 'approve',\n  slack_user: p.user.id,\n  channel: p.channel.id,\n  ts: p.message.ts,\n} }];\n"
+      }
+    },
+    {
+      "id": "59be6d00-abb8-5c63-a120-40075c3df905",
+      "name": "Ack Slack",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        960,
+        0
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({}) }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "e1e4f9ff-5dbf-517a-96f0-012f4e45081e",
+      "name": "Who pressed it (verified by Slack)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1200,
+        0
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "=https://slack.com/api/users.info?user={{ $json.slack_user }}",
+        "options": {
+          "timeout": 300000
+        },
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "slackApi"
+      },
+      "credentials": {
+        "slackApi": {
+          "name": "Slack Bot"
+        }
+      },
+      "notes": "The approver is the Slack-verified user, never a value from the message.",
+      "notesInFlow": true
+    },
+    {
+      "id": "7f7afdf9-1edc-5070-8732-3fb5bdf771d0",
+      "name": "Record decision",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1440,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.OPSAGENTS_API_URL }}/v1/approvals/{{ $('Read the decision').item.json.approval_id }}/decision",
+        "options": {
+          "timeout": 300000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({approve: $('Read the decision').item.json.approve, approver: $json.user.profile.email}) }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.OPSAGENTS_API_TOKEN }}"
+            }
+          ]
+        }
+      },
+      "notes": "409 = not a named approver, the requester, or already decided.",
+      "notesInFlow": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "3e937f45-b0f9-5689-b85a-a0db4f52cf82",
+      "name": "Update the Slack message",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1680,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://slack.com/api/chat.update",
+        "options": {
+          "timeout": 300000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({channel: $('Read the decision').item.json.channel, ts: $('Read the decision').item.json.ts, blocks: [], text: $json.error ? `Not recorded: ${$json.error.message || $json.error}` : `${$('Read the decision').item.json.approve ? 'Approved' : 'Declined'} by ${$('Who pressed it (verified by Slack)').item.json.user.profile.email}. Run ${$json.id} is now ${$json.status}.`}) }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "slackApi"
+      },
+      "credentials": {
+        "slackApi": {
+          "name": "Slack Bot"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Slack button press": {
+      "main": [
+        [
+          {
+            "node": "Verify Slack signature",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify Slack signature": {
+      "main": [
+        [
+          {
+            "node": "Read the decision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read the decision": {
+      "main": [
+        [
+          {
+            "node": "Ack Slack",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ack Slack": {
+      "main": [
+        [
+          {
+            "node": "Who pressed it (verified by Slack)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Who pressed it (verified by Slack)": {
+      "main": [
+        [
+          {
+            "node": "Record decision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Record decision": {
+      "main": [
+        [
+          {
+            "node": "Update the Slack message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "errorWorkflow": "ops-error-alerts",
+    "timezone": "America/Edmonton"
+  },
+  "tags": [
+    {
+      "name": "ai-ops"
+    },
+    {
+      "name": "governance"
+    }
+  ],
+  "pinData": {},
+  "active": false
+}

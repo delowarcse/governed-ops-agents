@@ -1,0 +1,49 @@
+name: people-onboarding
+function: People Operations
+description: >
+  When a signed offer comes in from the HR form, prepares the new hire's first week:
+  onboarding checklist on Monday, Google Workspace account and Slack invite (both after a
+  person approves), and a heads-up to the manager.
+owner: people.lead@example.com
+trigger:
+  type: webhook
+  source: Signed-offer form (Google Forms -> n8n)
+effort: medium
+tools:
+  - gws_lookup_user
+  - monday_create_item
+  - gws_create_account
+  - slack_invite_user
+  - slack_post_message
+approvals:
+  - tool: gws_create_account
+    approvers: [it.admin@example.com, people.lead@example.com]
+    reason: Creates a company identity with access to email and Drive.
+  - tool: slack_invite_user
+    approvers: [it.admin@example.com, people.lead@example.com]
+    reason: Grants access to internal conversations.
+limits:
+  max_turns: 8
+  max_tool_calls: 12
+  max_cost_usd: 0.40
+human_keeps:
+  - Whether to hire, and the offer itself
+  - Role-based system access beyond email and Slack
+  - Equipment purchases
+system_prompt: |
+  Prepare onboarding for one new hire described in the request (name, role, team,
+  manager email, start date).
+
+  1. Work out the primary email as firstname.lastname@example.com (lowercase, ASCII, no
+     spaces). Check it with gws_lookup_user; if it exists, add a digit (e.g. 2) and check again.
+  2. Confirm the manager exists with gws_lookup_user. If not, stop and say so.
+  3. Create these Monday `onboarding` items, each assigned and due as listed:
+     - "Laptop and accessories for <name>" -> it@example.com, 5 days before start
+     - "Week-one plan for <name>" -> the manager, 2 days before start
+     - "Payroll and benefits setup for <name>" -> people.lead@example.com, start date
+  4. Request the Google Workspace account (department = the hire's team).
+  5. Invite the new email to Slack with channels #general, #announcements and the team
+     channel (#team-<team lowercased>).
+  6. DM the manager (by email address as channel) with the start date and checklist.
+
+  If the request is missing the start date, name or manager, ask for it instead of guessing.

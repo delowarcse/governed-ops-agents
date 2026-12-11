@@ -1,0 +1,113 @@
+{
+  "name": "ops-post-approvals",
+  "nodes": [
+    {
+      "id": "a6cdfaa4-734a-5f47-9ab9-cf467f1722e1",
+      "name": "Run waiting on approval",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "ops-post-approvals",
+        "responseMode": "onReceived",
+        "authentication": "headerAuth",
+        "options": {
+          "rawBody": false
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "opsagents internal (X-Opsagents-Internal)"
+        }
+      },
+      "webhookId": "3ab1019d-e771-5af9-a751-47b809807ef6"
+    },
+    {
+      "id": "746cd1b2-2d54-5512-964f-d6b847820452",
+      "name": "Build approval messages",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// One Slack message per pending approval, with Approve / Decline buttons.\nconst run = $input.first().json.body;\nreturn (run.approvals || []).map(a => ({ json: {\n  channel: $env.SLACK_APPROVALS_CHANNEL,\n  text: `${run.agent} wants to run ${a.tool}`,\n  blocks: [\n    { type: 'section', text: { type: 'mrkdwn', text:\n      `*${run.agent}* wants to run \\`${a.tool}\\`\\n>${a.reason}\\n` +\n      `Run \\`${run.id}\\` requested by ${run.actor}. Approvers: ${a.approvers.join(', ')}` } },\n    { type: 'section', text: { type: 'mrkdwn', text:\n      '```' + JSON.stringify(a.args, null, 2).slice(0, 2800) + '```' } },\n    { type: 'actions', elements: [\n      { type: 'button', style: 'primary', action_id: 'approve', value: a.id,\n        text: { type: 'plain_text', text: 'Approve' } },\n      { type: 'button', style: 'danger', action_id: 'decline', value: a.id,\n        text: { type: 'plain_text', text: 'Decline' } },\n    ] },\n  ],\n} }));\n"
+      }
+    },
+    {
+      "id": "1f9c2b7a-eb05-51fa-a886-cf27215fe990",
+      "name": "Post to approvals channel",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        720,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://slack.com/api/chat.postMessage",
+        "options": {
+          "timeout": 300000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "slackApi"
+      },
+      "credentials": {
+        "slackApi": {
+          "name": "Slack Bot"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Run waiting on approval": {
+      "main": [
+        [
+          {
+            "node": "Build approval messages",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build approval messages": {
+      "main": [
+        [
+          {
+            "node": "Post to approvals channel",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "errorWorkflow": "ops-error-alerts",
+    "timezone": "America/Edmonton"
+  },
+  "tags": [
+    {
+      "name": "ai-ops"
+    },
+    {
+      "name": "governance"
+    },
+    {
+      "name": "shared"
+    }
+  ],
+  "pinData": {},
+  "active": false
+}

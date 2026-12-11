@@ -1,0 +1,316 @@
+{
+  "name": "ops-form-triggers",
+  "nodes": [
+    {
+      "id": "d4589435-e122-5d8f-a4a3-c48d5659f12d",
+      "name": "people-onboarding webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "people-onboarding",
+        "authentication": "headerAuth",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "people-onboarding form secret"
+        }
+      },
+      "webhookId": "c57540dc-a09d-5c7d-8df5-3d71d0c1ee8b"
+    },
+    {
+      "id": "2cc73e8d-308a-5979-b9ae-fedfdb587010",
+      "name": "Start people-onboarding run",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        480,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.OPSAGENTS_API_URL }}/v1/runs",
+        "options": {
+          "timeout": 300000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({agent: 'people-onboarding', text: `New hire: ${$json.body.full_name}, ${$json.body.role}, ${$json.body.team} team, manager ${$json.body.manager_email}, starts ${$json.body.start_date}.`, actor: $json.body.submitted_by, source: 'form:people-onboarding'}) }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.OPSAGENTS_API_TOKEN }}"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "e2db98cd-2a9a-538a-8a17-adb30d3cc3ff",
+      "name": "people-onboarding: waiting on a person?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        720,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "e2db98cd-2a9a-538a-8a17-adb30d3cc3ff",
+              "leftValue": "={{ $json.status }}",
+              "rightValue": "awaiting_approval",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "5934f3d0-893b-5cfc-81f5-83daef9947cd",
+      "name": "people-onboarding: request approval",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        960,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.N8N_WEBHOOK_BASE }}/webhook/ops-post-approvals",
+        "options": {
+          "timeout": 300000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Opsagents-Internal",
+              "value": "={{ $env.OPSAGENTS_N8N_SECRET }}"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "5be3b452-dd65-5ccf-b9f4-447133ac6f32",
+      "name": "expense-review webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        400
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "expense-submitted",
+        "authentication": "headerAuth",
+        "responseMode": "onReceived",
+        "options": {}
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "expense-review form secret"
+        }
+      },
+      "webhookId": "7a2c7611-8e2d-5b2f-a0c7-6cd99e69ac8a"
+    },
+    {
+      "id": "50cba7b3-4a61-52bb-b173-9bd046fcb167",
+      "name": "Start expense-review run",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        480,
+        400
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.OPSAGENTS_API_URL }}/v1/runs",
+        "options": {
+          "timeout": 300000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({agent: 'expense-review', text: `Expense submitted for review, id ${$json.body.expense_id}.`, actor: $json.body.submitted_by, source: 'form:expense-submitted'}) }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.OPSAGENTS_API_TOKEN }}"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "1b2f4073-90c4-5db9-9caa-63c5184c88a7",
+      "name": "expense-review: waiting on a person?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        720,
+        400
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "1b2f4073-90c4-5db9-9caa-63c5184c88a7",
+              "leftValue": "={{ $json.status }}",
+              "rightValue": "awaiting_approval",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "c13af10d-9eed-5256-9165-474a3bd62305",
+      "name": "expense-review: request approval",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        960,
+        400
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.N8N_WEBHOOK_BASE }}/webhook/ops-post-approvals",
+        "options": {
+          "timeout": 300000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Opsagents-Internal",
+              "value": "={{ $env.OPSAGENTS_N8N_SECRET }}"
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "connections": {
+    "people-onboarding webhook": {
+      "main": [
+        [
+          {
+            "node": "Start people-onboarding run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Start people-onboarding run": {
+      "main": [
+        [
+          {
+            "node": "people-onboarding: waiting on a person?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "people-onboarding: waiting on a person?": {
+      "main": [
+        [
+          {
+            "node": "people-onboarding: request approval",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "expense-review webhook": {
+      "main": [
+        [
+          {
+            "node": "Start expense-review run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Start expense-review run": {
+      "main": [
+        [
+          {
+            "node": "expense-review: waiting on a person?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "expense-review: waiting on a person?": {
+      "main": [
+        [
+          {
+            "node": "expense-review: request approval",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "errorWorkflow": "ops-error-alerts",
+    "timezone": "America/Edmonton"
+  },
+  "tags": [
+    {
+      "name": "ai-ops"
+    },
+    {
+      "name": "people"
+    },
+    {
+      "name": "finance"
+    }
+  ],
+  "pinData": {},
+  "active": false
+}

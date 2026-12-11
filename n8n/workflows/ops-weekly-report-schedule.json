@@ -1,0 +1,202 @@
+{
+  "name": "ops-weekly-report-schedule",
+  "nodes": [
+    {
+      "id": "94ff407e-d33a-5a24-8ed6-f08251bf9e91",
+      "name": "Mondays 08:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        0
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "weeks",
+              "triggerAtDay": [
+                1
+              ],
+              "triggerAtHour": 8
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "3e822abd-8de5-50ec-9d24-5056da97e84e",
+      "name": "Start weekly-ops-report run",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        480,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.OPSAGENTS_API_URL }}/v1/runs",
+        "options": {
+          "timeout": 300000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({agent: \"weekly-ops-report\", text: \"Scheduled run. Write this week's operations report.\", actor: \"scheduler\", source: \"n8n:schedule\"}) }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.OPSAGENTS_API_TOKEN }}"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "3062d06f-dbb4-5971-96db-5054f6641fb2",
+      "name": "Draft ready for review?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        720,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "3062d06f-dbb4-5971-96db-5054f6641fb2",
+              "leftValue": "={{ $json.status }}",
+              "rightValue": "awaiting_approval",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "2a22f862-1ef4-58bc-b877-45a80d44a9c8",
+      "name": "Ask chief of staff to approve",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        960,
+        -200
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.N8N_WEBHOOK_BASE }}/webhook/ops-post-approvals",
+        "options": {
+          "timeout": 300000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Opsagents-Internal",
+              "value": "={{ $env.OPSAGENTS_N8N_SECRET }}"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "d77913f0-78c0-5043-b562-df3ff4a94041",
+      "name": "Alert: report run failed",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1200,
+        200
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "https://slack.com/api/chat.postMessage",
+        "options": {
+          "timeout": 300000
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({channel: $env.SLACK_ALERTS_CHANNEL, text: `weekly-ops-report ${$json.status}: ${$json.error || \"no draft\"} (${$json.id})`}) }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "slackApi"
+      },
+      "credentials": {
+        "slackApi": {
+          "name": "Slack Bot"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Mondays 08:00": {
+      "main": [
+        [
+          {
+            "node": "Start weekly-ops-report run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Start weekly-ops-report run": {
+      "main": [
+        [
+          {
+            "node": "Draft ready for review?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Draft ready for review?": {
+      "main": [
+        [
+          {
+            "node": "Ask chief of staff to approve",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Alert: report run failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "errorWorkflow": "ops-error-alerts",
+    "timezone": "America/Edmonton"
+  },
+  "tags": [
+    {
+      "name": "ai-ops"
+    },
+    {
+      "name": "reporting"
+    }
+  ],
+  "pinData": {},
+  "active": false
+}

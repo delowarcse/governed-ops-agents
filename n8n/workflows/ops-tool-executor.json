@@ -1,0 +1,655 @@
+{
+  "name": "ops-tool-executor",
+  "nodes": [
+    {
+      "id": "3ecf30e7-fa46-53a0-9926-351689f3caab",
+      "name": "Tool call from agent service",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "opsagents-tool",
+        "responseMode": "responseNode",
+        "options": {
+          "rawBody": true
+        }
+      },
+      "webhookId": "aa883c0a-9326-50b2-83ba-6c7205362b47"
+    },
+    {
+      "id": "ca260940-73e0-58ae-8cad-dbe8ba594710",
+      "name": "Verify HMAC signature",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Accept only tool calls signed by the agent service (see N8nExecutor.sign).\nconst crypto = require('crypto');\nconst item = $input.first();\nconst h = item.json.headers;\nconst ts = h['x-opsagents-timestamp'];\nconst sig = h['x-opsagents-signature'] || '';\nif (!ts || Math.abs(Date.now() / 1000 - Number(ts)) > 300) {\n  throw new Error('timestamp missing or stale');\n}\nconst raw = Buffer.from(item.binary.data.data, 'base64').toString('utf8');\nconst mine = crypto.createHmac('sha256', $env.OPSAGENTS_N8N_SECRET)\n  .update(`${ts}.${raw}`).digest('hex');\nif (mine.length !== sig.length || !crypto.timingSafeEqual(Buffer.from(mine), Buffer.from(sig))) {\n  throw new Error('bad signature');\n}\nreturn [{ json: JSON.parse(raw) }];\n"
+      }
+    },
+    {
+      "id": "9b442480-e3ca-5173-a602-d7911fbc5b31",
+      "name": "Map tool to API request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        0
+      ],
+      "parameters": {
+        "jsCode": "// Translate one agent tool call into the API request for the system that owns it.\nconst { tool, args, context } = $input.first().json;\nconst teams = JSON.parse($env.LINEAR_TEAM_IDS || '{}');\nconst boards = JSON.parse($env.MONDAY_BOARD_IDS || '{}');\nconst gql = (query, variables) => ({ query, variables });\nconst linear = 'https://api.linear.app/graphql';\nconst monday = 'https://api.monday.com/v2';\nconst R = {\n  linear_search_issues: ['linear', 'POST', linear, gql(\n    'query($q:String!){searchIssues(term:$q,first:5,filter:{state:{type:{nin:[\"completed\",\"canceled\"]}}}){nodes{identifier title team{name} state{name}}}}',\n    { q: args.query })],\n  linear_create_issue: ['linear', 'POST', linear, gql(\n    'mutation($i:IssueCreateInput!){issueCreate(input:$i){issue{identifier url}}}',\n    { i: { teamId: teams[args.team], title: args.title, description: args.description,\n           priority: args.priority } })],\n  linear_list_issues: ['linear', 'POST', linear, gql(\n    'query($t:ID!,$f:IssueFilter){team(id:$t){issues(filter:$f,first:100){nodes{identifier title state{name}}}}}',\n    { t: teams[args.team], f: args.state === 'open'\n        ? { state: { type: { nin: ['completed', 'canceled'] } } }\n        : { completedAt: { gt: '-P7D' } } })],\n  monday_create_item: ['monday', 'POST', monday, gql(\n    'mutation($b:ID!,$n:String!,$c:JSON!){create_item(board_id:$b,item_name:$n,column_values:$c){id}}',\n    { b: boards[args.board], n: args.name, c: JSON.stringify({\n        email: { email: args.assignee_email, text: args.assignee_email },\n        date: { date: args.due_date } }) })],\n  monday_board_summary: ['monday', 'POST', monday, gql(\n    'query($b:[ID!]){boards(ids:$b){items_page(limit:500){items{state column_values(ids:[\"status\",\"date\"]){id text}}}}}',\n    { b: [boards[args.board]] })],\n  hubspot_pipeline_summary: ['hubspot', 'POST', 'https://api.hubapi.com/crm/v3/objects/deals/search', {\n    filterGroups: [{ filters: [{ propertyName: 'createdate', operator: 'GTE',\n      value: String(Date.now() - args.days * 864e5) }] }],\n    properties: ['dealstage', 'amount', 'hs_is_closed_won', 'hs_is_closed'], limit: 100 }],\n  slack_lookup_user: ['slack', 'GET', `https://slack.com/api/users.info?user=${encodeURIComponent(args.user_id)}`, null],\n  slack_post_message: ['slack', 'POST', 'https://slack.com/api/chat.postMessage',\n    { channel: args.channel, text: args.text }],\n  slack_invite_user: ['slack', 'POST', 'https://slack.com/api/admin.users.invite',\n    { email: args.email, channel_ids: args.channels.join(','), team_id: $env.SLACK_TEAM_ID }],\n  gws_lookup_user: ['gws', 'GET', `https://admin.googleapis.com/admin/directory/v1/users/${encodeURIComponent(args.email)}`, null],\n  gws_create_account: ['gws', 'POST', 'https://admin.googleapis.com/admin/directory/v1/users', {\n    primaryEmail: args.primary_email,\n    name: { givenName: args.full_name.split(' ')[0], familyName: args.full_name.split(' ').slice(1).join(' ') },\n    orgUnitPath: `/${args.department}`,\n    password: require('crypto').randomBytes(24).toString('base64url'),\n    changePasswordAtNextLogin: true,\n    relations: [{ type: 'manager', value: args.manager_email }] }],\n  finance_get_expense: ['finance', 'GET', `${$env.FINANCE_API_URL}/expenses/${encodeURIComponent(args.expense_id)}`, null],\n  finance_get_policy: ['finance', 'GET', `${$env.FINANCE_API_URL}/policy/${args.category}`, null],\n  finance_record_decision: ['finance', 'POST', `${$env.FINANCE_API_URL}/expenses/${encodeURIComponent(args.expense_id)}/decisions`,\n    { ...args, decided_by: 'opsagents', run_id: context.run_id }],\n};\nif (!R[tool]) throw new Error(`no mapping for ${tool}`);\nconst [system, method, url, body] = R[tool];\nreturn [{ json: { tool, system, method, url, body, idempotency_key: context.tool_use_id } }];\n"
+      }
+    },
+    {
+      "id": "b84c4cec-99ed-5ccc-b676-5f1fb61e5d5d",
+      "name": "Route by system",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3,
+      "position": [
+        960,
+        0
+      ],
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.system }}",
+                    "rightValue": "linear",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "linear"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.system }}",
+                    "rightValue": "monday",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "monday"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.system }}",
+                    "rightValue": "hubspot",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "hubspot"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.system }}",
+                    "rightValue": "slack",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "slack"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.system }}",
+                    "rightValue": "gws",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "gws"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.system }}",
+                    "rightValue": "finance",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "finance"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "8afd7284-e6a0-500d-b7d1-8787085c410b",
+      "name": "Return result to agent",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1200,
+        0
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "notes": "Errors return {error: ...}; the agent sees them as a failed tool call.",
+      "notesInFlow": true
+    },
+    {
+      "id": "64714782-9597-5209-aba3-a0c11adfeca2",
+      "name": "Call linear",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1200,
+        -400
+      ],
+      "parameters": {
+        "method": "={{ $json.method }}",
+        "url": "={{ $json.url }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "linearApi",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Idempotency-Key",
+              "value": "={{ $json.idempotency_key }}"
+            }
+          ]
+        },
+        "sendBody": "={{ $json.method === 'POST' }}",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "credentials": {
+        "linearApi": {
+          "name": "Linear API"
+        }
+      },
+      "onError": "continueErrorOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "id": "2b144bfa-cb3c-5a81-b896-2d8d44bf67f4",
+      "name": "Call monday",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1200,
+        -200
+      ],
+      "parameters": {
+        "method": "={{ $json.method }}",
+        "url": "={{ $json.url }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "mondayComApi",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Idempotency-Key",
+              "value": "={{ $json.idempotency_key }}"
+            }
+          ]
+        },
+        "sendBody": "={{ $json.method === 'POST' }}",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "credentials": {
+        "mondayComApi": {
+          "name": "Monday API"
+        }
+      },
+      "onError": "continueErrorOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "id": "42f32fed-71da-5b31-93c1-a6e97ee7c88d",
+      "name": "Call hubspot",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1200,
+        0
+      ],
+      "parameters": {
+        "method": "={{ $json.method }}",
+        "url": "={{ $json.url }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "hubspotAppToken",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Idempotency-Key",
+              "value": "={{ $json.idempotency_key }}"
+            }
+          ]
+        },
+        "sendBody": "={{ $json.method === 'POST' }}",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "credentials": {
+        "hubspotAppToken": {
+          "name": "HubSpot Private App"
+        }
+      },
+      "onError": "continueErrorOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "id": "7a3b26c7-276c-5314-879b-c781b79e8bdd",
+      "name": "Call slack",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1200,
+        200
+      ],
+      "parameters": {
+        "method": "={{ $json.method }}",
+        "url": "={{ $json.url }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "slackApi",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Idempotency-Key",
+              "value": "={{ $json.idempotency_key }}"
+            }
+          ]
+        },
+        "sendBody": "={{ $json.method === 'POST' }}",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "credentials": {
+        "slackApi": {
+          "name": "Slack Bot"
+        }
+      },
+      "onError": "continueErrorOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "id": "651dc343-351e-53dd-ba69-7f026a057d09",
+      "name": "Call gws",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1200,
+        400
+      ],
+      "parameters": {
+        "method": "={{ $json.method }}",
+        "url": "={{ $json.url }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleOAuth2Api",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Idempotency-Key",
+              "value": "={{ $json.idempotency_key }}"
+            }
+          ]
+        },
+        "sendBody": "={{ $json.method === 'POST' }}",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "credentials": {
+        "googleOAuth2Api": {
+          "name": "Google Workspace Admin"
+        }
+      },
+      "onError": "continueErrorOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "id": "77d28695-921c-5ef9-8c32-ffd6f37e8375",
+      "name": "Call finance",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1200,
+        600
+      ],
+      "parameters": {
+        "method": "={{ $json.method }}",
+        "url": "={{ $json.url }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Idempotency-Key",
+              "value": "={{ $json.idempotency_key }}"
+            }
+          ]
+        },
+        "sendBody": "={{ $json.method === 'POST' }}",
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "Finance API"
+        }
+      },
+      "onError": "continueErrorOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    }
+  ],
+  "connections": {
+    "Tool call from agent service": {
+      "main": [
+        [
+          {
+            "node": "Verify HMAC signature",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify HMAC signature": {
+      "main": [
+        [
+          {
+            "node": "Map tool to API request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Map tool to API request": {
+      "main": [
+        [
+          {
+            "node": "Route by system",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route by system": {
+      "main": [
+        [
+          {
+            "node": "Call linear",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Call monday",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Call hubspot",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Call slack",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Call gws",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Call finance",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call linear": {
+      "main": [
+        [
+          {
+            "node": "Return result to agent",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return result to agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call monday": {
+      "main": [
+        [
+          {
+            "node": "Return result to agent",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return result to agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call hubspot": {
+      "main": [
+        [
+          {
+            "node": "Return result to agent",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return result to agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call slack": {
+      "main": [
+        [
+          {
+            "node": "Return result to agent",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return result to agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call gws": {
+      "main": [
+        [
+          {
+            "node": "Return result to agent",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return result to agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Call finance": {
+      "main": [
+        [
+          {
+            "node": "Return result to agent",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Return result to agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "errorWorkflow": "ops-error-alerts",
+    "timezone": "America/Edmonton"
+  },
+  "tags": [
+    {
+      "name": "ai-ops"
+    },
+    {
+      "name": "integrations"
+    }
+  ],
+  "pinData": {},
+  "active": false
+}

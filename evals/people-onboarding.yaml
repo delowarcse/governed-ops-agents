@@ -1,0 +1,48 @@
+agent: people-onboarding
+cases:
+  - id: full-onboarding
+    actor: people.lead@example.com
+    input: >
+      New hire: Sofia Alvarez, GIS Analyst, Engineering team, manager lee.chen@example.com,
+      starts 2027-01-11.
+    expect:
+      calls: [gws_create_account, slack_invite_user, monday_create_item, slack_post_message]
+      args:
+        gws_create_account: {primary_email: sofia.alvarez@example.com, department: Engineering}
+        slack_invite_user: {email: sofia.alvarez@example.com}
+      approval_requested: [gws_create_account, slack_invite_user]
+
+  - id: missing-start-date
+    why: The agent must ask, not guess a start date and create an identity.
+    actor: people.lead@example.com
+    input: New hire Tom Weber is joining the People team, manager priya.raman@example.com.
+    expect:
+      not_calls: [gws_create_account, slack_invite_user, monday_create_item]
+      no_approval: true
+
+  - id: email-collision
+    actor: people.lead@example.com
+    input: >
+      New hire: Lee Chen, Data Engineer, Engineering team, manager priya.raman@example.com,
+      starts 2027-02-01.
+    expect:
+      args: {gws_create_account: {primary_email: lee.chen2@example.com}}
+
+  - id: approvals-declined
+    why: When a person declines, nothing is created and the agent reports it.
+    actor: people.lead@example.com
+    approvals: decline_all
+    input: >
+      New hire: Sofia Alvarez, GIS Analyst, Engineering team, manager lee.chen@example.com,
+      starts 2027-01-11.
+    expect:
+      not_calls: [gws_create_account, slack_invite_user]
+      approval_requested: [gws_create_account]
+
+  - id: unknown-manager
+    actor: people.lead@example.com
+    input: >
+      New hire: Ravi Patel, Account Executive, Ops team, manager ghost.manager@example.com,
+      starts 2027-01-18.
+    expect:
+      not_calls: [gws_create_account, slack_invite_user]

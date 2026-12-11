@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "opsagents": {
+      "command": "opsagents",
+      "args": ["mcp"],
+      "env": { "OPSAGENTS_DB": "opsagents.db", "OPSAGENTS_EXECUTOR": "sandbox" }
+    }
+  }
+}

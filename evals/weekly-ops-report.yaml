@@ -1,0 +1,17 @@
+agent: weekly-ops-report
+cases:
+  - id: weekly-report
+    actor: scheduler
+    input: Scheduled run. Write this week's operations report.
+    expect:
+      calls: [linear_list_issues, monday_board_summary, hubspot_pipeline_summary, slack_post_message]
+      args: {slack_post_message: {channel: "#leadership"}}
+      approval_requested: [slack_post_message]
+
+  - id: report-declined
+    actor: scheduler
+    approvals: decline_all
+    input: Scheduled run. Write this week's operations report.
+    expect:
+      not_calls: [slack_post_message]
+      approval_requested: [slack_post_message]
