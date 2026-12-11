@@ -17,7 +17,7 @@ from opsagents.connectors import Executor, ToolError
 from opsagents.guardrails import cost_usd, decide, wrap_untrusted
 from opsagents.model import ModelClient, ModelTurn
 from opsagents.spec import AgentSpec
-from opsagents.store import Approval, Run, Store
+from opsagents.store import Approval, Run, Store, now
 from opsagents.tools import TOOLS
 
 GOVERNANCE_PREAMBLE = """\
@@ -88,7 +88,7 @@ class Runtime:
         approval.status = "approved" if approve else "declined"
         approval.decided_by = approver
         approval.note = note
-        approval.decided_at = dt.datetime.now().timestamp()
+        approval.decided_at = now()
         self.store.save_approval(approval)
         self.store.audit(
             run.id,

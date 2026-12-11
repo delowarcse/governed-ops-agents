@@ -76,8 +76,11 @@ rules. The eval suites include injection cases (`injection-files-only`,
   results. Who acted and who approved (`actor`, `by`, `approvers`) are kept, because that is the
   point of an audit trail.
 * The audit table is append-only: SQLite triggers abort any `UPDATE` or `DELETE`.
-* The HTTP API never returns the conversation history or the original request text, which can
-  contain personal data. Those stay in the database.
+* The HTTP API never returns the conversation history, whose tool results can contain personal
+  data. List endpoints omit the request text; only the single-run view returns it, to
+  authenticated operators.
+* The console asks for the API token and keeps it for the browser tab only. The local demo
+  (`opsagents console --demo`) hands its token to the page, so it only listens on 127.0.0.1.
 * Credentials for Slack, Linear, Monday, HubSpot, Google Workspace and finance live only in
   n8n's credential store. The agent service and the model never see them.
 * Tool calls from the service to n8n are signed (HMAC-SHA256 over timestamp and body, 5-minute

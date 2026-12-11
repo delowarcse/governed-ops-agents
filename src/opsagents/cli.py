@@ -69,6 +69,38 @@ def cmd_serve(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_console(args: argparse.Namespace) -> int:
+    import secrets
+    import webbrowser
+
+    import uvicorn
+
+    from opsagents.server import create_app
+
+    if args.demo:
+        from opsagents.connectors import SandboxExecutor
+        from opsagents.demo_data import DemoModel, seed
+        from opsagents.runtime import Runtime
+        from opsagents.store import Store
+
+        runtime = Runtime(
+            load_specs(agents_dir()), SandboxExecutor(), Store(":memory:"), DemoModel()
+        )
+        seed(runtime)
+        # The demo hands its token to the page, so it only ever listens on localhost.
+        app = create_app(runtime, api_token=secrets.token_urlsafe(24), demo=True)
+        host = "127.0.0.1"
+    else:
+        app = create_app(build_runtime(db=args.db))
+        host = args.host
+    url = f"http://{host}:{args.port}/console"
+    print(f"Operations console: {url}")
+    if args.open:
+        webbrowser.open(url)
+    uvicorn.run(app, host=host, port=args.port, log_level="warning")
+    return 0
+
+
 def cmd_mcp(args: argparse.Namespace) -> int:
     from opsagents.mcp_server import main
 
@@ -158,6 +190,11 @@ def build_parser() -> argparse.ArgumentParser:
     p = add("serve", cmd_serve, "serve the HTTP API")
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=8080)
+    p = add("console", cmd_console, "serve the API and the operations console")
+    p.add_argument("--demo", action="store_true", help="seeded sandbox, no credentials needed")
+    p.add_argument("--host", default="127.0.0.1")
+    p.add_argument("--port", type=int, default=8080)
+    p.add_argument("--open", action="store_true", help="open it in the browser")
     add("mcp", cmd_mcp, "serve the MCP server on stdio")
     p = add("eval", cmd_eval, "run behavioural evals against Claude (billed)")
     p.add_argument("agents", nargs="*")

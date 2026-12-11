@@ -50,3 +50,5 @@ select = ["E", "F", "I", "B", "UP", "SIM"]
 "src/opsagents/docs_gen.py" = ["E501"]
 # Embedded n8n JavaScript and GraphQL strings.
 "n8n/build_workflows.py" = ["E501"]
+# Scripted demo content: messages read better unwrapped.
+"src/opsagents/demo_data.py" = ["E501"]

@@ -11,6 +11,8 @@ import sqlite3
 import threading
 import time
 import uuid
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
@@ -45,6 +47,24 @@ BEGIN SELECT RAISE(ABORT, 'audit is append-only'); END;
 """
 
 
+_clock: Callable[[], float] = time.time
+
+
+def now() -> float:
+    """Current time. Replaceable so the demo can seed history spread over past days."""
+    return _clock()
+
+
+@contextmanager
+def clock(fn: Callable[[], float]) -> Iterator[None]:
+    global _clock
+    previous, _clock = _clock, fn
+    try:
+        yield
+    finally:
+        _clock = previous
+
+
 @dataclass
 class Run:
     agent: str
@@ -62,8 +82,8 @@ class Run:
     cost_usd: float = 0.0
     turns: int = 0
     tool_calls: int = 0
-    created_at: float = field(default_factory=time.time)
-    updated_at: float = field(default_factory=time.time)
+    created_at: float = field(default_factory=now)
+    updated_at: float = field(default_factory=now)
 
     def public(self) -> dict[str, Any]:
         """What the API returns: no message history, which can hold personal data."""
@@ -87,7 +107,7 @@ class Approval:
     status: str = "pending"
     decided_by: str | None = None
     note: str | None = None
-    created_at: float = field(default_factory=time.time)
+    created_at: float = field(default_factory=now)
     decided_at: float | None = None
 
 
@@ -104,7 +124,7 @@ class Store:
 
     # runs
     def save_run(self, run: Run) -> None:
-        run.updated_at = time.time()
+        run.updated_at = now()
         row = {k: (json.dumps(v) if k in _JSON_RUN else v) for k, v in asdict(run).items()}
         cols = ", ".join(row)
         marks = ", ".join(f":{k}" for k in row)
@@ -121,12 +141,61 @@ class Store:
             data[key] = json.loads(data[key]) if data[key] is not None else None
         return Run(**data)
 
-    def list_runs(self, limit: int = 50) -> list[Run]:
+    def list_runs(
+        self, limit: int = 50, agent: str | None = None, status: str | None = None
+    ) -> list[Run]:
+        query, params = "SELECT id FROM runs WHERE 1=1", []
+        if agent:
+            query += " AND agent = ?"
+            params.append(agent)
+        if status:
+            query += " AND status = ?"
+            params.append(status)
+        query += " ORDER BY created_at DESC LIMIT ?"
         with self._lock:
-            ids = self._db.execute(
-                "SELECT id FROM runs ORDER BY created_at DESC LIMIT ?", (limit,)
-            ).fetchall()
+            ids = self._db.execute(query, (*params, limit)).fetchall()
         return [r for (rid,) in ids if (r := self.get_run(rid))]
+
+    def stats(self) -> dict[str, Any]:
+        with self._lock:
+            by_status = dict(
+                self._db.execute("SELECT status, COUNT(*) FROM runs GROUP BY status").fetchall()
+            )
+            by_agent = dict(
+                self._db.execute("SELECT agent, COUNT(*) FROM runs GROUP BY agent").fetchall()
+            )
+            split: dict[str, dict[str, int]] = {}
+            for agent, status, n in self._db.execute(
+                "SELECT agent, status, COUNT(*) FROM runs GROUP BY agent, status"
+            ).fetchall():
+                split.setdefault(agent, {})[status] = n
+            cost, tokens_in, tokens_out = self._db.execute(
+                "SELECT COALESCE(SUM(cost_usd), 0), COALESCE(SUM(input_tokens), 0),"
+                " COALESCE(SUM(output_tokens), 0) FROM runs"
+            ).fetchone()
+            events = dict(
+                self._db.execute(
+                    "SELECT event, COUNT(*) FROM audit WHERE event LIKE 'tool.%'"
+                    " OR event LIKE 'approval.%' GROUP BY event"
+                ).fetchall()
+            )
+            pending = self._db.execute(
+                "SELECT COUNT(*) FROM approvals WHERE status = 'pending'"
+            ).fetchone()[0]
+        return {
+            "runs": sum(by_status.values()),
+            "by_status": by_status,
+            "by_agent": by_agent,
+            "split": split,
+            "pending_approvals": pending,
+            "cost_usd": round(cost, 4),
+            "input_tokens": tokens_in,
+            "output_tokens": tokens_out,
+            "tool_calls_executed": events.get("tool.executed", 0),
+            "tool_calls_denied": events.get("tool.deny", 0),
+            "approvals_approved": events.get("approval.approved", 0),
+            "approvals_declined": events.get("approval.declined", 0),
+        }
 
     # approvals
     def save_approval(self, approval: Approval) -> None:
@@ -172,7 +241,7 @@ class Store:
         with self._lock, self._db:
             self._db.execute(
                 "INSERT INTO audit (ts, run_id, event, data) VALUES (?, ?, ?, ?)",
-                (time.time(), run_id, event, payload),
+                (now(), run_id, event, payload),
             )
 
     def audit_trail(self, run_id: str | None = None) -> list[dict[str, Any]]:

@@ -12,6 +12,23 @@ Each agent is declared in a spec that names a **trigger**, an **owner**, a **too
 and the **points where a person must approve**. The runtime enforces the spec on every tool call,
 outside the model, so a confused or manipulated model cannot do more than the spec allows.
 
+![Operations console: overview](docs/img/overview.png)
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/img/approvals.png" alt="Approvals inbox"><br><sub><b>Approvals.</b> Held actions with the reason, the exact arguments and who may decide.</sub></td>
+    <td width="50%"><img src="docs/img/run-detail.png" alt="Run timeline"><br><sub><b>Run timeline.</b> Every allow, block, approval and tool call from the audit trail.</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/img/agents.png" alt="Agent contracts"><br><sub><b>Agents.</b> Each contract: owner, trigger, read and write tools, approval rules.</sub></td>
+    <td width="50%"><img src="docs/img/overview-dark.png" alt="Dark theme"><br><sub><b>Dark theme.</b> Follows the system setting, with a toggle.</sub></td>
+  </tr>
+</table>
+
+Try it locally with no credentials: `pip install -e . && opsagents console --demo --open`.
+
+The same flow on the command line:
+
 ```
 $ opsagents demo
 1. Expense EXP-1043 (CAD 1,899 laptop) arrives from the expense system.
@@ -134,9 +151,28 @@ git clone https://github.com/delowarcse/governed-ops-agents.git
 cd governed-ops-agents
 pip install -e ".[dev]"
 
-opsagents demo        # scripted walk-through, no credentials
-pytest                # 77 tests, no credentials
+opsagents console --demo --open   # the operations console with two days of sample runs
+opsagents demo                    # the same flow as a command-line walk-through
+pytest                            # 86 tests, no credentials
 ```
+
+### The operations console
+
+`opsagents console` serves the API and a web console from the same process; the HTTP API
+also serves n8n. The console is one HTML file with no build step, a light and a dark theme,
+and keyboard and screen-reader support.
+
+| Page | What it is for |
+|---|---|
+| **Overview** | What is waiting on a person, runs by agent and outcome (with a table view), spend, recent runs |
+| **Approvals** | Approve or decline held actions. Shows the reason, the exact arguments and the named approvers. Non-approvers and the requester are refused. |
+| **Runs** | Filter by status or agent. Open a run to see its request, the answer, cost against its cap, and a timeline built from the audit trail |
+| **Agents** | Every agent's contract: owner, trigger, read and write tools, approval rules, what a person keeps |
+| **New request** | Hand a request to any agent, as Slack, a form or the schedule would |
+
+In demo mode the model's turns are scripted. The policy checks, approval pauses, sandbox systems
+and audit trail are the real runtime, so approving something in the console resumes the run
+and you can watch it finish. Outside demo mode the console asks for `OPSAGENTS_API_TOKEN`.
 
 With Claude credentials (`ant auth login`, or set `ANTHROPIC_API_KEY`), run a real agent
 against the built-in **sandbox company**: in-memory Linear, Monday, HubSpot, Slack, Google
@@ -204,6 +240,10 @@ opsagents eval                 # all agents; writes evals/results/results.md and
 opsagents eval expense-review  # one agent
 ```
 
+**Cost of a full run (estimated, not measured):** about US$1.25–3.10 for all 17 cases on
+Claude Opus 5.5 ($4 / $20 per million input / output tokens), depending mostly on how much
+the model thinks. Per-run cost caps in the specs bound it at about $6.30.
+
 **Results:** not yet measured. The eval harness is tested in CI with a scripted model; scores
 against Claude will be added here once a full run has been done. No numbers are shown until
 they have been measured.
@@ -231,8 +271,10 @@ Security and data handling, and how they map to SOC 2 criteria, are in
 
 ## Status and limits
 
-* The runtime, approval flow, API, MCP server, sandbox and eval harness are tested (77 tests in
-  CI, no credentials needed).
+* The runtime, approval flow, API, console endpoints, MCP server, sandbox and eval harness are
+  tested (86 tests in CI, no credentials needed). The console was also driven in headless
+  Chrome (approve, decline, refused approver, new run) with no JavaScript errors; that
+  browser check is not part of CI.
 * The n8n workflows are checked structurally in CI (wiring, unique webhook paths, signature
   verification on every inbound webhook, JavaScript syntax), but **have not yet been imported
   into a live n8n instance against real accounts**. Linear team ids, Monday column ids and the
@@ -253,12 +295,14 @@ src/opsagents/
   model.py           Claude client (and a scripted stand-in for tests)
   connectors.py      sandbox company; signed n8n executor
   store.py           runs, approvals, append-only audit (SQLite)
-  server.py          HTTP API for n8n
+  server.py          HTTP API for n8n and the console
+  console.html       the operations console (single file, no build step)
+  demo_data.py       scripted two days of runs for `console --demo`
   mcp_server.py      MCP server
   evals.py           eval runner and scoring
   docs_gen.py        runbook generator
 n8n/                 workflow generator and exported workflows
-docs/                governance, adding an agent, generated runbooks
+docs/                governance, adding an agent, generated runbooks, screenshots
 ```
 
 ## License
