@@ -71,27 +71,22 @@ CAD 500 or any rejection, and posting to `#leadership`. The full matrix is in
 ## How it works
 
 ```mermaid
-flowchart TD
-    T["Slack /ops, HR form, expense system, schedule<br/>where requests start"] -->|"webhook"| N["n8n workflows<br/>verify Slack signatures, route, retry"]
-    N -->|"POST /v1/runs"| RT["Runtime loop<br/>owns every turn"]
-    SP["Agent contracts<br/>YAML per agent"] -->|"rules"| RT
-    MCP["MCP clients<br/>Claude Desktop, Claude Code"] -->|"start and read runs"| RT
-    RT <-->|"messages"| CL["Claude Opus 5.5<br/>Messages API"]
-    RT -->|"each tool call"| G{"Policy check<br/>allow, deny or approve"}
-    G -->|"deny"| RT
-    G -->|"approve"| Q["Approval queue<br/>SQLite, resumable"]
-    Q -->|"Approve / Decline buttons"| AP["Named approvers<br/>in Slack"]
-    AP -.->|"decision resumes the run"| RT
-    G -->|"allow"| X["Tool executor<br/>HMAC-signed n8n webhook"]
-    X --> SYS["Linear, Monday, HubSpot, Slack,<br/>Google Workspace, Finance"]
-    RT --> AU["Audit trail<br/>append-only, redacted"]
-    AU --> UI["Operations console"]
-    classDef main fill:#e8251a,stroke:#e8251a,color:#ffffff
-    classDef stop fill:#0b0c0d,stroke:#0b0c0d,color:#ffffff
-    classDef other fill:#ffffff,stroke:#9aa5ae,color:#0b0c0d
-    class T,N,RT,G,Q,AP main
-    class AU,SYS stop
-    class SP,MCP,CL,X,UI other
+flowchart LR
+    T[Slack, forms, schedule] --> N[n8n] --> RT[Runtime loop]
+    SP[Agent contracts] -.->|rules| RT
+    RT <--> CL[Claude]
+    RT --> G{{Policy check}}
+    G -->|allow| X[Linear, Monday, Slack, GWS, Finance]
+    G -->|approve| AP[Named approver]
+    G -->|deny| RT
+    AP -.->|decision| RT
+    RT --> AU[Audit trail] --> UI[Console + MCP]
+    classDef main fill:#e8251a,stroke:#e8251a,color:#fff
+    classDef stop fill:#0b0c0d,stroke:#0b0c0d,color:#fff
+    classDef other fill:#fff,stroke:#9aa5ae,color:#0b0c0d
+    class T,N,RT,G,AP main
+    class AU,X stop
+    class SP,CL,UI other
 ```
 
 1. **A trigger** (Slack command, form webhook or schedule) arrives at n8n, which verifies it and
@@ -118,21 +113,16 @@ The policy check is the core of the design. It runs in code on every tool call a
 the model's reasoning:
 
 ```mermaid
-flowchart TD
-    A["Claude asks for a tool"] --> B{"Known tool?"}
-    B -->|"no"| D1["Deny"]
-    B -->|"yes"| C{"In this agent's allow-list?"}
-    C -->|"no"| D2["Deny"]
-    C -->|"yes"| E{"Arguments match the schema?"}
-    E -->|"no"| D3["Deny"]
-    E -->|"yes"| F{"Matches an approval rule?<br/>e.g. amount_cad > 500"}
-    F -->|"yes"| G["Hold for a named approver"]
-    F -->|"no"| H["Allow: run it now"]
-    classDef main fill:#e8251a,stroke:#e8251a,color:#ffffff
-    classDef stop fill:#0b0c0d,stroke:#0b0c0d,color:#ffffff
-    classDef other fill:#ffffff,stroke:#9aa5ae,color:#0b0c0d
+flowchart LR
+    A[Tool call] --> B{{Known tool?}} -->|yes| C{{Granted?}} -->|yes| E{{Valid args?}} -->|yes| F{{Approval rule?}}
+    B & C & E -->|no| D[Deny]
+    F -->|yes| G[Hold for a person]
+    F -->|no| H[Allow]
+    classDef main fill:#e8251a,stroke:#e8251a,color:#fff
+    classDef stop fill:#0b0c0d,stroke:#0b0c0d,color:#fff
+    classDef other fill:#fff,stroke:#9aa5ae,color:#0b0c0d
     class A,B,C,E,F,G main
-    class D1,D2,D3 stop
+    class D stop
     class H other
 ```
 
