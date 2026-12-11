@@ -71,40 +71,27 @@ CAD 500 or any rejection, and posting to `#leadership`. The full matrix is in
 ## How it works
 
 ```mermaid
-flowchart LR
-    subgraph Triggers["Triggers (n8n)"]
-        S["Slack /ops"]
-        F["HR and expense forms"]
-        C["Schedule"]
-    end
-    subgraph Service["Agent service (Python)"]
-        API["HTTP API"]
-        RT["Runtime: agent loop"]
-        G{"Policy check on every tool call"}
-        DB[("Runs, approvals, audit (SQLite)")]
-    end
-    subgraph Tools["Tool executor (n8n)"]
-        X["Signed webhook"]
-        SYS["Linear, Monday, HubSpot, Slack, Google Workspace, Finance"]
-    end
-    CL["Claude (Messages API)"]
-    AP["Approver in Slack"]
-    MCP["MCP clients: Claude Desktop, Claude Code"]
-
-    S --> API
-    F --> API
-    C --> API
-    MCP --> API
-    API --> RT
-    RT <--> CL
-    RT --> G
-    G -->|"allow"| X
-    X --> SYS
+flowchart TD
+    T["Slack /ops, HR form, expense system, schedule<br/>where requests start"] -->|"webhook"| N["n8n workflows<br/>verify Slack signatures, route, retry"]
+    N -->|"POST /v1/runs"| RT["Runtime loop<br/>owns every turn"]
+    SP["Agent contracts<br/>YAML per agent"] -->|"rules"| RT
+    MCP["MCP clients<br/>Claude Desktop, Claude Code"] -->|"start and read runs"| RT
+    RT <-->|"messages"| CL["Claude Opus 5.5<br/>Messages API"]
+    RT -->|"each tool call"| G{"Policy check<br/>allow, deny or approve"}
     G -->|"deny"| RT
-    G -->|"needs approval"| DB
-    DB -.->|"Approve / Decline buttons"| AP
-    AP -.->|"decision"| API
-    RT --> DB
+    G -->|"approve"| Q["Approval queue<br/>SQLite, resumable"]
+    Q -->|"Approve / Decline buttons"| AP["Named approvers<br/>in Slack"]
+    AP -.->|"decision resumes the run"| RT
+    G -->|"allow"| X["Tool executor<br/>HMAC-signed n8n webhook"]
+    X --> SYS["Linear, Monday, HubSpot, Slack,<br/>Google Workspace, Finance"]
+    RT --> AU["Audit trail<br/>append-only, redacted"]
+    AU --> UI["Operations console"]
+    classDef main fill:#e8251a,stroke:#e8251a,color:#ffffff
+    classDef stop fill:#0b0c0d,stroke:#0b0c0d,color:#ffffff
+    classDef other fill:#ffffff,stroke:#9aa5ae,color:#0b0c0d
+    class T,N,RT,G,Q,AP main
+    class AU,SYS stop
+    class SP,MCP,CL,X,UI other
 ```
 
 1. **A trigger** (Slack command, form webhook or schedule) arrives at n8n, which verifies it and
@@ -121,6 +108,33 @@ flowchart LR
    the real APIs; the agent service never sees a token.
 6. **Everything is audited**: an append-only, redacted event log of every allow, deny,
    approval and execution, with tokens and cost per run.
+
+**Flow charts for every part**, in the same style, are in
+[docs/how-it-works.md](docs/how-it-works.md): one request end to end, the agent loop, the
+policy check, the approval round trip, prompt injection, the audit trail, n8n and MCP security,
+the cost budget, evals, the console, and how to roll out a new agent.
+
+The policy check is the core of the design. It runs in code on every tool call and never reads
+the model's reasoning:
+
+```mermaid
+flowchart TD
+    A["Claude asks for a tool"] --> B{"Known tool?"}
+    B -->|"no"| D1["Deny"]
+    B -->|"yes"| C{"In this agent's allow-list?"}
+    C -->|"no"| D2["Deny"]
+    C -->|"yes"| E{"Arguments match the schema?"}
+    E -->|"no"| D3["Deny"]
+    E -->|"yes"| F{"Matches an approval rule?<br/>e.g. amount_cad > 500"}
+    F -->|"yes"| G["Hold for a named approver"]
+    F -->|"no"| H["Allow: run it now"]
+    classDef main fill:#e8251a,stroke:#e8251a,color:#ffffff
+    classDef stop fill:#0b0c0d,stroke:#0b0c0d,color:#ffffff
+    classDef other fill:#ffffff,stroke:#9aa5ae,color:#0b0c0d
+    class A,B,C,E,F,G main
+    class D1,D2,D3 stop
+    class H other
+```
 
 ### The agent contract
 
